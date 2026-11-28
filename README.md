@@ -65,19 +65,19 @@ ansible_become=true
 Always run a connectivity test first to ensure Ansible can successfully SSH and elevate privileges (`sudo`) on all target nodes:
 
 ```
-ansible all -i inventory/host.ini -m ping
+ansible all -i inventory/hosts.ini -m ping
 ```
 ### 3.2 Running Hardening Playbooks
 
 #### For kubespray
 
 ```
-ansible-playbook -i inventory/host.ini playbooks/apply-cis.yml --extra-vars "kubespray=true"
+ansible-playbook -i inventory/hosts.ini playbooks/apply-cis.yml --extra-vars "kubespray=true"
 ```
 #### For kubeadm
 
 ```
-ansible-playbook -i inventory/host.ini playbooks/apply-cis.yml 
+ansible-playbook -i inventory/hosts.ini playbooks/apply-cis.yml 
 ```
 #### For kubelet approve
 
@@ -96,7 +96,7 @@ docker run --rm -it \
   -v ./inventory:/tmp/inventory \
   ghcr.io/qhungwork666/ansible-cis-kubernetes:1.0 \
   ansible-playbook \
-    -i /tmp/inventory/host.ini \
+    -i /tmp/inventory/hosts.ini \
     playbooks/apply-cis.yml \
     --private-key /home/ansible/.ssh/id_rsa \
     --extra-vars "kubespray=true"
@@ -109,17 +109,7 @@ docker run --rm -it \
 
 - **`ansible_become=true`**: This is essential. Most CIS hardening changes require **root privileges** (e.g., changing file ownership, editing service configurations).
 - **Non-root User:** If you use `ansible_user=ubuntu`, ensure this user has **passwordless sudo** access configured on the target machines.
-### 4.2. Cluster Networking Variables
-
-Before running the playbooks, you **must** configure the specific network ranges used by your cluster. These variables are crucial for the **kubelet service connectivity** to the cluster components.
-
-| **Variable**          | **Example Value**  | **Description**                                                                        |
-| --------------------- | ------------------ | -------------------------------------------------------------------------------------- |
-| `kube_pods_subnet`    | `"192.168.0.0/16"` | The IP range used for all Pods in the cluster (e.g., Flannel/Calico/Cilium).           |
-| `kube_svc_subnet`     | `"10.233.0.0/16"`  | The IP range reserved for Kubernetes Services (ClusterIPs).                            |
-| `kube_node_addresses` | `"172.29.50.0/24"` | The internal network CIDR where your Kubernetes Nodes reside.                          |
-| `kubelet_allow_ips`   |                    | Additional IP/IP ranges (CIDRs) explicitly allowed to access the Kubelet API endpoint. |
-### 4.3 Kubelet Server Certificate Rotation
+### 4.2 Kubelet Server Certificate Rotation
 
 This project integrates the external controller [kubelet-serving-cert-approver](https://github.com/alex1989hu/kubelet-serving-cert-approver) to manage Kubelet server certificates automatically. The feature is enabled by default via the `kubelet_approver: true` variable. This configuration is used to address or replace several CIS controls:
 - **Replaces CIS 4.2.9** (Ensure that `--tls-cert-file` and `--tls-private-key-file` arguments are set) by enabling dynamic certificate management.
@@ -138,9 +128,9 @@ It is critical to ensure that this node is fully functional and has a valid `kub
 | **Variable**               | **Default Value** | **Description**                                                                                                                  |
 | -------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `kubelet_approver`         | `true`    | Enables the deployment and configuration of the `kubelet-serving-cert-approver` controller.                                      |
-| `kubelet_approver_version` | `'0.9.3'` | Specifies the desired version of the controller image to deploy.                                                                 |
+| `kubelet_approver_version` | `'0.12.1'` | Specifies the desired version of the controller image to deploy.                                                                 |
 | `registry_local`           | `null`    | Ensures the image is pulled from its official public registry (e.g., Docker Hub or Quay) unless an internal registry is specified. |
-### 4.4 Encrypting Confidential Data at Rest
+### 4.3 Encrypting Confidential Data at Rest
 
 To comply with the CIS requirement for securing sensitive data stored in **etcd**, this Playbook implements **Secret Encryption at Rest** using the **AES-CBC provider**.
 
@@ -151,7 +141,7 @@ Reference: [Kubernetes Documentation on Encrypting Data](https://kubernetes.io/d
 | **Variable**      | **Default Value**                  | **Description**                                                                                                                                                                                      |
 | ----------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `encrypt_secrets` | `Encrypting-data-etcd!@#123456789` | **Defines the encryption key** for the `EncryptionConfiguration` applied to the API Server. **NOTE:** For production environments, this key **must be changed** to a long, randomly generated value. |
-### 4.5. API-server Configuration Files
+### 4.4 API-server Configuration Files
 
 The following static files, located in the `roles/kube_cis_master/files` directory, enforce several **CIS security controls on the Control Plane**. Review and customize these files based on your organizational policies:
 
@@ -159,8 +149,8 @@ The following static files, located in the `roles/kube_cis_master/files` directo
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `audit-policy.yml`            | Defines the rules for Kubernetes **Audit Logging** (CIS 1.2.x). This policy determines which requests are logged and at what level, crucial for security visibility.                                                                                                                   |
 | `admission-configuration.yml` | Defines the configuration for **Admission Controllers** (CIS 1.3.x). This controls crucial security mechanisms like **EventRateLimit** and other controllers that enforce security policies across the cluster, including protecting against API abuse and ensuring cluster stability. |
-| `authentication-configuration.yml` | Defines structured authentication settings for the Kubernetes API Server, including anonymous authentication and endpoint-level access restrictions for unauthenticated requests. |
-### 4.6 Kubespray Deployment Compatibility
+| `authentication-configuration.yml` | Defines structured authentication settings for **Kubernetes API Server** (CIS 1.2.1), including anonymous authentication and endpoint-level access restrictions for unauthenticated requests. |
+### 4.5 Kubespray Deployment Compatibility
 
 This hardening playbook supports clusters deployed using tools like Kubespray or standard **Kubeadm**. Use the **`kubespray: false`** default variable to control logic paths specific to Kubespray installations
 
