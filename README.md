@@ -2,7 +2,7 @@
 
 This comprehensive repository provides a robust suite of **Ansible Playbooks** meticulously engineered to **automatically check and apply security hardening** across your **Kubernetes cluster**. It strictly adheres to the latest **CIS Kubernetes Benchmark** (v2.1.0), ensuring your **Control Plane (Master)** and **Worker Nodes** achieve and maintain the highest level of security compliance.
 
-Support for Kubernetes versions: v1.30 to v1.36.
+Support for Kubernetes versions: v1.31 to v1.36.
 
 ## 1. 📖 Overview
 
