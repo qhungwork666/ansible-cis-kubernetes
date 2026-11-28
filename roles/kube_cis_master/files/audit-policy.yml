@@ -121,10 +121,50 @@ rules:
       - group: "authorization.k8s.io"
         resources: ["subjectaccessreviews"]
 
+  # Exclusion (v2.1.0: "system operations e.g. the Kubelet creating new credentials" should not be logged):
+  # kubelets (group system:nodes) creating/reading their own CSRs
+  - level: None
+    userGroups: ["system:nodes"]
+    verbs: ["create", "get", "list", "watch"]
+    resources:
+      - group: "certificates.k8s.io"
+        resources: ["certificatesigningrequests"]
+
+  # Exclusion: kubelets requesting ServiceAccount tokens (projected tokens, refreshed very frequently)
+  - level: None
+    userGroups: ["system:nodes"]
+    verbs: ["create"]
+    resources:
+      - group: ""
+        resources: ["serviceaccounts/token"]
+
+  # Exclusion: controller-manager read/watch of CSRs (CSR approver/signer controllers)
+  - level: None
+    users: ["system:kube-controller-manager"]
+    verbs: ["get", "list", "watch"]
+    resources:
+      - group: "certificates.k8s.io"
+        resources: ["certificatesigningrequests"]
+
+  # CertificateSigningRequest: log Request on mutation (body shows requested subject/signer/usages;
+  # approval/signing are separate sub-resources). Reads fall through to the Metadata catch-all.
+  - level: Request
+    verbs: ["create", "update", "patch", "delete"]
+    resources:
+      - group: "certificates.k8s.io"
+        resources: ["certificatesigningrequests", "certificatesigningrequests/approval", "certificatesigningrequests/status"]
+
+  # ServiceAccount token creation (TokenRequest): log Request (audiences/expiration/bound object).
+  # NEVER use RequestResponse here: the response body contains the issued bearer token.
+  - level: Request
+    verbs: ["create"]
+    resources:
+      - group: ""
+        resources: ["serviceaccounts/token"]
+
   # --- CATCH-ALL: Default logging level ---
 
   # Everything else: Metadata (sufficient for context, lowest risk profile)
   - level: Metadata
     omitStages:
       - "RequestReceived"
-      

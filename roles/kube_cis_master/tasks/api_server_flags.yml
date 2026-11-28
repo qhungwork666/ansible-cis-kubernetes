@@ -38,7 +38,7 @@
 #       ansible.builtin.debug:
 #         msg: "🛑 FAIL: CIS 1.2.1 Failed to set --anonymous-auth on {{ inventory_hostname }}. Execution stopped."
 
-- name: 1.2.1 Ensure --anonymous-auth is disabled
+- name: 1.2.1 Ensure that anonymous requests to the API server are restricted
   block:
 
     # -------------------------------------------------------

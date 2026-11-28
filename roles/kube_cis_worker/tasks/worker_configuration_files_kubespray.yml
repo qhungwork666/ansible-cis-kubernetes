@@ -119,3 +119,221 @@
       ansible.builtin.debug:
         msg: "🛑 FAIL: CIS 4.1.9-4.1.10 Failed setting Kubelet config YAML permissions on {{ inventory_hostname }} (Kubespray). Execution stopped."
         
+
+- name: 4.1.11 Ensure kubelet drop-in configuration directory permissions are set
+  block:
+
+    # -------------------------------------------------------
+    # 1. Inspect running kubelet command-line
+    # -------------------------------------------------------
+    - name: Read running kubelet process arguments
+      ansible.builtin.command: ps -eo args=
+      register: kubelet_process_args
+      changed_when: false
+
+    - name: Detect kubelet process
+      ansible.builtin.set_fact:
+        kubelet_process_matches: >-
+          {{
+            kubelet_process_args.stdout_lines
+            | select('search', '(^|[ /])kubelet([ ]|$)')
+            | list
+          }}
+
+    - name: Verify kubelet process exists
+      ansible.builtin.assert:
+        that:
+          - kubelet_process_matches | length == 1
+        fail_msg: "Unable to identify a unique running kubelet process."
+        quiet: true
+
+    # -------------------------------------------------------
+    # 2. Detect --config-dir flag
+    # -------------------------------------------------------
+    - name: Extract kubelet command-line
+      ansible.builtin.set_fact:
+        kubelet_cmdline: "{{ kubelet_process_matches | first }}"
+
+    - name: Detect --config-dir argument
+      ansible.builtin.set_fact:
+        kubelet_config_dir_matches: >-
+          {{
+            kubelet_cmdline
+            | regex_findall('--config-dir(?:=|\s+)([^\s]+)')
+          }}
+
+    - name: Verify --config-dir is not configured multiple times
+      ansible.builtin.assert:
+        that:
+          - kubelet_config_dir_matches | length <= 1
+        fail_msg: "Multiple --config-dir arguments detected in kubelet command-line."
+        quiet: true
+
+    - name: Set kubelet configuration directory
+      ansible.builtin.set_fact:
+        kubelet_config_dir: "{{ kubelet_config_dir_matches | first | default('') }}"
+
+    # -------------------------------------------------------
+    # 3. Case: --config-dir NOT configured
+    # -------------------------------------------------------
+    - name: 🟢 Task 4.1.11 completed status
+      ansible.builtin.debug:
+        msg: >-
+          ✅ CIS 4.1.11 completed on {{ inventory_hostname }}.
+          Kubelet is not using --config-dir.
+          No drop-in configuration directory requires permission remediation.
+      when: kubelet_config_dir | length == 0
+
+    # -------------------------------------------------------
+    # 4. Case: --config-dir configured
+    # -------------------------------------------------------
+    - name: Inspect kubelet configuration directory
+      when: kubelet_config_dir | length > 0
+      block:
+
+        - name: Display detected kubelet configuration directory
+          ansible.builtin.debug:
+            msg: "Detected kubelet --config-dir: {{ kubelet_config_dir }}"
+
+        # ---------------------------------------------------
+        # 4.1 Verify directory exists
+        # ---------------------------------------------------
+        - name: Check kubelet configuration directory
+          ansible.builtin.stat:
+            path: "{{ kubelet_config_dir }}"
+          register: kubelet_config_dir_stat
+
+        - name: Verify kubelet configuration directory exists
+          ansible.builtin.assert:
+            that:
+              - kubelet_config_dir_stat.stat.exists
+              - kubelet_config_dir_stat.stat.isdir
+            fail_msg: >-
+              kubelet --config-dir does not exist or is not a directory:
+              {{ kubelet_config_dir }}
+            quiet: true
+
+        # ---------------------------------------------------
+        # 4.2 Find all *.conf files
+        # ---------------------------------------------------
+        - name: Find kubelet drop-in configuration files
+          ansible.builtin.find:
+            paths: "{{ kubelet_config_dir }}"
+            patterns: "*.conf"
+            file_type: file
+            recurse: false
+          register: kubelet_config_files
+
+        - name: Display discovered kubelet configuration files
+          ansible.builtin.debug:
+            msg: >-
+              Found {{ kubelet_config_files.matched }} *.conf files
+              in {{ kubelet_config_dir }}.
+
+        # ---------------------------------------------------
+        # 4.3 Display current directory permissions
+        # ---------------------------------------------------
+        - name: Display current kubelet configuration directory permissions
+          ansible.builtin.debug:
+            msg: >-
+              Current directory:
+              {{ kubelet_config_dir_stat.stat.mode }}
+              {{ kubelet_config_dir_stat.stat.pw_name }}:{{ kubelet_config_dir_stat.stat.gr_name }}
+              {{ kubelet_config_dir }}
+
+        # ---------------------------------------------------
+        # 4.4 Display current *.conf permissions
+        # ---------------------------------------------------
+        - name: Inspect current kubelet configuration file permissions
+          ansible.builtin.stat:
+            path: "{{ item.path }}"
+          loop: "{{ kubelet_config_files.files }}"
+          register: kubelet_config_files_stat
+
+        - name: Display current kubelet configuration file permissions
+          ansible.builtin.debug:
+            msg: >-
+              {{ item.stat.mode }}
+              {{ item.stat.pw_name }}:{{ item.stat.gr_name }}
+              {{ item.stat.path }}
+          loop: "{{ kubelet_config_files_stat.results }}"
+
+        # ---------------------------------------------------
+        # 4.5 Remediate directory ownership and permissions
+        # ---------------------------------------------------
+        - name: Ensure kubelet configuration directory ownership and permissions
+          ansible.builtin.file:
+            path: "{{ kubelet_config_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        # ---------------------------------------------------
+        # 4.6 Remediate *.conf ownership and permissions
+        # ---------------------------------------------------
+        - name: Ensure kubelet configuration files ownership and permissions
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: file
+            owner: root
+            group: root
+            mode: '0644'
+          loop: "{{ kubelet_config_files.files }}"
+
+        # ---------------------------------------------------
+        # 4.7 Verify directory permissions after remediation
+        # ---------------------------------------------------
+        - name: Verify kubelet configuration directory permissions
+          ansible.builtin.stat:
+            path: "{{ kubelet_config_dir }}"
+          register: kubelet_config_dir_final_stat
+
+        - name: Assert kubelet configuration directory permissions
+          ansible.builtin.assert:
+            that:
+              - kubelet_config_dir_final_stat.stat.pw_name == 'root'
+              - kubelet_config_dir_final_stat.stat.gr_name == 'root'
+              - kubelet_config_dir_final_stat.stat.mode == '755'
+            fail_msg: >-
+              Directory ownership or permissions verification failed:
+              {{ kubelet_config_dir }}
+            quiet: true
+
+        # ---------------------------------------------------
+        # 4.8 Verify *.conf permissions after remediation
+        # ---------------------------------------------------
+        - name: Verify kubelet configuration files permissions
+          ansible.builtin.stat:
+            path: "{{ item.path }}"
+          loop: "{{ kubelet_config_files.files }}"
+          register: kubelet_config_files_final_stat
+
+        - name: Assert kubelet configuration files permissions
+          ansible.builtin.assert:
+            that:
+              - item.stat.pw_name == 'root'
+              - item.stat.gr_name == 'root'
+              - item.stat.mode == '644'
+            fail_msg: >-
+              File ownership or permissions verification failed:
+              {{ item.stat.path }}
+            quiet: true
+          loop: "{{ kubelet_config_files_final_stat.results }}"
+
+        # ---------------------------------------------------
+        # 4.9 Completed status
+        # ---------------------------------------------------
+        - name: 🟢 Task 4.1.11 completed status
+          ansible.builtin.debug:
+            msg: >-
+              ✅ CIS 4.1.11 completed on {{ inventory_hostname }}.
+              Kubelet configuration directory and all *.conf files
+              have been verified with correct ownership and permissions.
+
+  rescue:
+    - name: 🔴 Task 4.1.11 Status FAIL
+      ansible.builtin.debug:
+        msg: >-
+          🛑 FAIL: CIS 4.1.11 failed on {{ inventory_hostname }}.
+          Unable to verify or remediate kubelet configuration directory permissions.

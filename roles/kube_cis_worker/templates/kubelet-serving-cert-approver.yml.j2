@@ -19,6 +19,31 @@ metadata:
   namespace: kubelet-serving-cert-approver
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/instance: kubelet-serving-cert-approver
+    app.kubernetes.io/name: kubelet-serving-cert-approver
+  name: leader-election:kubelet-serving-cert-approver
+  namespace: kubelet-serving-cert-approver
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+  - get
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   labels:
@@ -89,6 +114,23 @@ subjects:
   namespace: kubelet-serving-cert-approver
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/instance: kubelet-serving-cert-approver
+    app.kubernetes.io/name: kubelet-serving-cert-approver
+  name: leader-election:kubelet-serving-cert-approver
+  namespace: kubelet-serving-cert-approver
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: leader-election:kubelet-serving-cert-approver
+subjects:
+- kind: ServiceAccount
+  name: kubelet-serving-cert-approver
+  namespace: kubelet-serving-cert-approver
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   labels:
@@ -131,7 +173,7 @@ metadata:
   name: kubelet-serving-cert-approver
   namespace: kubelet-serving-cert-approver
 spec:
-  replicas: 1
+  replicas: 3
   selector:
     matchLabels:
       app.kubernetes.io/instance: kubelet-serving-cert-approver
@@ -152,9 +194,16 @@ spec:
               - key: node-role.kubernetes.io/control-plane
                 operator: DoesNotExist
             weight: 100
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app.kubernetes.io/instance: kubelet-serving-cert-approver
+            topologyKey: kubernetes.io/hostname
       containers:
       - args:
         - serve
+        - --enable-leader-election
         env:
         - name: NAMESPACE
           valueFrom:
@@ -184,7 +233,7 @@ spec:
             memory: 32Mi
           requests:
             cpu: 10m
-            memory: 16Mi
+            memory: 18Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -193,6 +242,12 @@ spec:
           privileged: false
           readOnlyRootFilesystem: true
           runAsNonRoot: true
+        startupProbe:
+          failureThreshold: 30
+          httpGet:
+            path: /healthz
+            port: health
+          periodSeconds: 10
       priorityClassName: system-cluster-critical
       securityContext:
         fsGroup: 65534
