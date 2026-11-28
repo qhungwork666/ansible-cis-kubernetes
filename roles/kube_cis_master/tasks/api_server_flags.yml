@@ -40,15 +40,10 @@
 # 1.2.1 Ensure that anonymous requests to the API server are restricted
 #
 
-# Yêu cầu: đã chạy task slurp + decode ở đầu file (apiserver_manifest_text) và đã tạo cis_config_dir.
-# Chạy non-interactive: -e cis_anonymous_auth_confirm=yes  (hoặc no)
+# 1.2.1 Ensure that anonymous requests to the API server are restricted
 
 - name: 1.2.1 Ensure that anonymous requests to the API server are restricted
   block:
-
-    # -------------------------------------------------------
-    # 1. Detect API Server authentication flags
-    # -------------------------------------------------------
     - name: Detect API Server authentication configuration
       ansible.builtin.set_fact:
         anonymous_auth_matches: >-
@@ -69,7 +64,6 @@
             | length) > 0
           }}
 
-    # set_fact KHÔNG cho các key trong cùng 1 task nhìn thấy nhau => phải tách task
     - name: Extract --anonymous-auth value
       ansible.builtin.set_fact:
         anonymous_auth_value: "{{ (anonymous_auth_matches | first | default('')) | lower }}"
@@ -93,9 +87,6 @@
       ansible.builtin.debug:
         msg: "Detected API Server authentication state: {{ anonymous_auth_state }}"
 
-    # -------------------------------------------------------
-    # 2. Invalid state: fail sớm
-    # -------------------------------------------------------
     - name: 🔴 Task 1.2.1 Status FAIL - Invalid anonymous-auth value
       ansible.builtin.fail:
         msg: >-
@@ -103,18 +94,11 @@
           or multiple definitions were detected.
       when: anonymous_auth_state == 'INVALID_VALUE'
 
-    # -------------------------------------------------------
-    # 3. Already compliant
-    # -------------------------------------------------------
     - name: 🟢 Task 1.2.1 already compliant
       ansible.builtin.debug:
         msg: "✅ CIS 1.2.1 --anonymous-auth is already false on {{ inventory_hostname }}. No changes required."
       when: anonymous_auth_state == 'ANONYMOUS_DISABLED'
 
-    # -------------------------------------------------------
-    # 4. ANONYMOUS_ENABLED / DEFAULT_ENABLED: hỏi xác nhận
-    #    (bỏ qua prompt nếu truyền -e cis_anonymous_auth_confirm=yes|no)
-    # -------------------------------------------------------
     - name: Ask user for confirmation to disable anonymous authentication
       ansible.builtin.pause:
         prompt: |
@@ -163,11 +147,6 @@
         - anonymous_auth_state in ['ANONYMOUS_ENABLED', 'DEFAULT_ENABLED']
         - anonymous_auth_decision == 'no'
 
-    # -------------------------------------------------------
-    # 5. Quyết định có apply hay không
-    #    - AUTH_CONFIG_EXISTS: apply luôn (đã có --authentication-config, không có --anonymous-auth)
-    #    - ENABLED / DEFAULT_ENABLED: apply khi user đồng ý
-    # -------------------------------------------------------
     - name: Decide whether remediation must be applied
       ansible.builtin.set_fact:
         anonymous_auth_apply: >-
@@ -184,9 +163,6 @@
           Updating authentication configuration file and flag path.
       when: anonymous_auth_state == 'AUTH_CONFIG_EXISTS'
 
-    # -------------------------------------------------------
-    # 6. Deploy Authentication Configuration File
-    # -------------------------------------------------------
     - name: Deploy Authentication Configuration File (1.2.1)
       ansible.builtin.copy:
         src: authentication-configuration.yml
@@ -196,10 +172,6 @@
         mode: '0644'
       when: anonymous_auth_apply | bool
 
-    # -------------------------------------------------------
-    # 7. Remove --anonymous-auth TRƯỚC, rồi mới thêm --authentication-config
-    #    (tránh trạng thái trung gian có cả 2 flag làm apiserver crash)
-    # -------------------------------------------------------
     - name: Remove --anonymous-auth from API Server manifest
       ansible.builtin.lineinfile:
         path: "{{ apiserver_manifest }}"
@@ -209,7 +181,6 @@
         - anonymous_auth_apply | bool
         - anonymous_auth_present | bool
 
-    # regexp khớp thì thay dòng cũ, không khớp thì chèn sau --advertise-address
     - name: Add or update --authentication-config flag (1.2.1)
       ansible.builtin.lineinfile:
         path: "{{ apiserver_manifest }}"
@@ -219,9 +190,6 @@
         insertafter: '^[ \t]*-[ \t]+--advertise-address=.*$'
       when: anonymous_auth_apply | bool
 
-    # -------------------------------------------------------
-    # 8. Final status
-    # -------------------------------------------------------
     - name: 🟢 Task 1.2.1 completed status
       ansible.builtin.debug:
         msg: >-
