@@ -120,9 +120,7 @@
         prompt: |
           ⚠️ WARNING: CIS 1.2.1
 
-          Current --anonymous-auth: {{ anonymous_auth_value | default('(not set, kube-apiserver default is true)', true) }}
-
-          Anonymous authentication is currently ENABLED.
+          Anonymous authentication is currently ENABLED on one or more control-plane nodes.
 
           If you continue (yes):
             - Deploy authentication-configuration.yml to {{ cis_config_dir }}.
@@ -130,10 +128,15 @@
             - Set --authentication-config in the API Server manifest.
 
           Do you want to continue? (yes/no)
+      run_once: true
       register: anonymous_auth_confirmation
       when:
-        - anonymous_auth_state in ['ANONYMOUS_ENABLED', 'DEFAULT_ENABLED']
         - cis_anonymous_auth_confirm is not defined
+        - >-
+          ansible_play_hosts
+          | map('extract', hostvars, 'anonymous_auth_state')
+          | select('in', ['ANONYMOUS_ENABLED', 'DEFAULT_ENABLED'])
+          | list | length > 0
 
     - name: Normalize user decision
       ansible.builtin.set_fact:
