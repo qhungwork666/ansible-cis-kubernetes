@@ -1,8 +1,8 @@
 # 🛡️ Ansible CIS Kubernetes Hardening
 
-This comprehensive repository provides a robust suite of **Ansible Playbooks** meticulously engineered to **automatically check and apply security hardening** across your **Kubernetes cluster**. It strictly adheres to the latest **CIS Kubernetes Benchmark** (v1.9-v1.10-v1.11-v1.12), ensuring your **Control Plane (Master)** and **Worker Nodes** achieve and maintain the highest level of security compliance.
+This comprehensive repository provides a robust suite of **Ansible Playbooks** meticulously engineered to **automatically check and apply security hardening** across your **Kubernetes cluster**. It strictly adheres to the latest **CIS Kubernetes Benchmark** (v2.1.0), ensuring your **Control Plane (Master)** and **Worker Nodes** achieve and maintain the highest level of security compliance.
 
-Support for Kubernetes versions: v1.27 to v1.34.
+Support for Kubernetes versions: v1.30 to v1.36.
 
 ## 1. 📖 Overview
 
@@ -14,14 +14,17 @@ This playbook specifically targets and addresses the following critical sections
 
 | **CIS Section**                | **Compliance Status** |
 | ------------------------------ | --------------------- |
-| 1. Control Plane Components    | 59/60 rules           |
+| 1. Control Plane Components    | 60/60 rules           |
 | 2. ETCD                        | 8/8 rules             |
 | 3. Control Plane Configuration | 5/5 rules             |
 | 4. Worker Node                 | 26/26 rules           |
 
-**Special Note on CIS Rule 1.2.1 (Anonymous Auth):**
+**Special Note on CIS Rule 1.2.1 (Anonymous Authentication):**
 
-This hardening suite explicitly **drops/ignores Rule 1.2.1** (Ensure that the `--anonymous-auth` argument is set to `false`). We maintain `--anonymous-auth` (on the kube-apiserver) as **`true`** because this configuration is still considered secure due to the strict authorization enforced by **RBAC** (Role-Based Access Control).
+This hardening suite handles anonymous authentication based on the current kube-apiserver configuration:
+
+- **When `--anonymous-auth=false`:** No changes are required. The existing configuration is preserved, as it already satisfies CIS Rule 1.2.1.
+- **When `--anonymous-auth=true`:** The playbook requires explicit user confirmation before applying the hardening changes. It removes the legacy `--anonymous-auth` flag and introduces `--authentication-config`, referencing `authentication-configuration.yml` to restrict anonymous access to explicitly permitted endpoints (e.g., `/healthz`, `/livez`, and `/readyz`).
 
 **Key Goals:**
 - **Automation**: Eliminate manual intervention and mitigate human error.
@@ -62,7 +65,7 @@ ansible_become=true
 Always run a connectivity test first to ensure Ansible can successfully SSH and elevate privileges (`sudo`) on all target nodes:
 
 ```
-ansible all -i inventory/hosts.ini -m ping
+ansible all -i inventory/host.ini -m ping
 ```
 ### 3.2 Running Hardening Playbooks
 
@@ -156,30 +159,9 @@ The following static files, located in the `roles/kube_cis_master/files` directo
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `audit-policy.yml`            | Defines the rules for Kubernetes **Audit Logging** (CIS 1.2.x). This policy determines which requests are logged and at what level, crucial for security visibility.                                                                                                                   |
 | `admission-configuration.yml` | Defines the configuration for **Admission Controllers** (CIS 1.3.x). This controls crucial security mechanisms like **EventRateLimit** and other controllers that enforce security policies across the cluster, including protecting against API abuse and ensuring cluster stability. |
+| `authentication-configuration.yml` | Defines structured authentication settings for the Kubernetes API Server, including anonymous authentication and endpoint-level access restrictions for unauthenticated requests. |
 ### 4.6 Kubespray Deployment Compatibility
 
 This hardening playbook supports clusters deployed using tools like Kubespray or standard **Kubeadm**. Use the **`kubespray: false`** default variable to control logic paths specific to Kubespray installations
 
 If your cluster was deployed via Kubespray, the Etcd deployment is inherently secure: Kubespray typically deploys **Etcd as a Systemd service (not a Static Pod)**. This method guarantees that the entire **Etcd Section (CIS 1.2)** of the CIS Kubernetes Benchmark is **fully compliant by default**.
-
-## 5. 📌 CIS Kubernetes Version Notes
-
-This project uses **CIS Kubernetes Benchmark v1.11** as the primary reference for hardening configurations. However, core security policies are often compatible or cross-applicable to adjacent Benchmark versions.
-
-This section provides notes on the compatibility of key policies (rules) from v1.11 when applied to **v1.9, v1.10**, and **v1.12** versions.
-### 5.1. Compatibility with CIS Kubernetes v1.9 and v1.10
-
-The v1.9 and v1.10 Benchmark versions can share or effectively benefit from the following policies inherited from **v1.11** (primarily new rules introduced in v1.11):
-
-| **CIS v1.11 Rule** | **Component**  | **Description (Compatibility)**                                                                                                                                                   |
-| ------------------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1.2.30**         | kube-apiserver | Ensure that the `--service-account-extend-token-expiration` parameter is set to `false`.                                         |
-| **4.2.14**         | Kubelet        | Ensure that the `--seccomp-default` parameter is set to `true`.  |
-| **4.2.15**         | Kubelet        | Ensure that the `--IPAddressDeny` is set to any                                                                                                                                   |
-### 5.2. Compatibility with CIS Kubernetes v1.12
-
-The v1.12 Benchmark version can share or effectively benefit from the following policies inherited from **v1.11**:
-
-| **CIS v1.11 Rule** | **Component** | **Description (Compatibility)**                 |
-| ------------------ | ------------- | ----------------------------------------------- |
-| **4.2.15**         | Kubelet       | Ensure that the `--IPAddressDeny` is set to any |
