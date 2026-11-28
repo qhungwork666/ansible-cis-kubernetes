@@ -37,6 +37,178 @@
 #     - name: 🔴 Task 1.2.1 Status FAIL
 #       ansible.builtin.debug:
 #         msg: "🛑 FAIL: CIS 1.2.1 Failed to set --anonymous-auth on {{ inventory_hostname }}. Execution stopped."
+# 1.2.1 Ensure that anonymous requests to the API server are restricted
+#
+
+# 1.2.1 Ensure that anonymous requests to the API server are restricted
+
+- name: 1.2.1 Ensure that anonymous requests to the API server are restricted
+  block:
+    - name: Detect API Server authentication configuration
+      ansible.builtin.set_fact:
+        anonymous_auth_matches: >-
+          {{
+            apiserver_manifest_text
+            | regex_findall('(?im)^[ \t]*-[ \t]*--anonymous-auth(?:[ \t]*=[ \t]*|[ \t]+)(true|false)[ \t]*$')
+          }}
+        anonymous_auth_present: >-
+          {{
+            (apiserver_manifest_text
+            | regex_findall('(?im)^[ \t]*-[ \t]*--anonymous-auth(?:[ \t]*=.*|[ \t]+.*)?$')
+            | length) > 0
+          }}
+        authentication_config_present: >-
+          {{
+            (apiserver_manifest_text
+            | regex_findall('(?im)^[ \t]*-[ \t]*--authentication-config(?:[ \t]*=.*|[ \t]+.*)?$')
+            | length) > 0
+          }}
+
+    - name: Extract --anonymous-auth value
+      ansible.builtin.set_fact:
+        anonymous_auth_value: "{{ (anonymous_auth_matches | first | default('')) | lower }}"
+
+    - name: Classify API Server authentication state
+      ansible.builtin.set_fact:
+        anonymous_auth_state: >-
+          {{
+            'INVALID_VALUE'
+            if (anonymous_auth_present | bool and (anonymous_auth_matches | length != 1))
+            else 'ANONYMOUS_DISABLED'
+            if (anonymous_auth_present | bool and anonymous_auth_value == 'false')
+            else 'ANONYMOUS_ENABLED'
+            if (anonymous_auth_present | bool and anonymous_auth_value == 'true')
+            else 'AUTH_CONFIG_EXISTS'
+            if (authentication_config_present | bool)
+            else 'DEFAULT_ENABLED'
+          }}
+
+    - name: Display detected authentication state
+      ansible.builtin.debug:
+        msg: "Detected API Server authentication state: {{ anonymous_auth_state }}"
+
+    - name: 🔴 Task 1.2.1 Status FAIL - Invalid anonymous-auth value
+      ansible.builtin.fail:
+        msg: >-
+          --anonymous-auth exists but its value is invalid
+          or multiple definitions were detected.
+      when: anonymous_auth_state == 'INVALID_VALUE'
+
+    - name: 🟢 Task 1.2.1 already compliant
+      ansible.builtin.debug:
+        msg: "✅ CIS 1.2.1 --anonymous-auth is already false on {{ inventory_hostname }}. No changes required."
+      when: anonymous_auth_state == 'ANONYMOUS_DISABLED'
+
+    - name: Ask user for confirmation to disable anonymous authentication
+      ansible.builtin.pause:
+        prompt: |
+          ⚠️ WARNING: CIS 1.2.1
+
+          Anonymous authentication is currently ENABLED on one or more control-plane nodes.
+
+          If you continue (yes):
+            - Deploy authentication-configuration.yml to {{ cis_config_dir }}.
+            - Remove --anonymous-auth from the API Server manifest.
+            - Set --authentication-config in the API Server manifest.
+
+          Do you want to continue? (yes/no)
+      run_once: true
+      register: anonymous_auth_confirmation
+      when:
+        - cis_anonymous_auth_confirm is not defined
+        - >-
+          ansible_play_hosts
+          | map('extract', hostvars, 'anonymous_auth_state')
+          | select('in', ['ANONYMOUS_ENABLED', 'DEFAULT_ENABLED'])
+          | list | length > 0
+
+    - name: Normalize user decision
+      ansible.builtin.set_fact:
+        anonymous_auth_decision: >-
+          {%- set raw = (cis_anonymous_auth_confirm
+                         | default(anonymous_auth_confirmation.user_input | default(''), true))
+                         | string | trim | lower -%}
+          {{ 'yes' if raw in ['yes', 'y', 'true']
+             else ('no' if raw in ['no', 'n', 'false'] else 'invalid') }}
+      when: anonymous_auth_state in ['ANONYMOUS_ENABLED', 'DEFAULT_ENABLED']
+
+    - name: Validate user confirmation
+      ansible.builtin.assert:
+        that:
+          - anonymous_auth_decision in ['yes', 'no']
+        fail_msg: "Invalid input. Please enter yes or no."
+        quiet: true
+      when: anonymous_auth_state in ['ANONYMOUS_ENABLED', 'DEFAULT_ENABLED']
+
+    - name: 🔴 Task 1.2.1 Status FAIL - User declined
+      ansible.builtin.fail:
+        msg: "CIS 1.2.1 was not remediated on {{ inventory_hostname }}. User declined the changes."
+      when:
+        - anonymous_auth_state in ['ANONYMOUS_ENABLED', 'DEFAULT_ENABLED']
+        - anonymous_auth_decision == 'no'
+
+    - name: Decide whether remediation must be applied
+      ansible.builtin.set_fact:
+        anonymous_auth_apply: >-
+          {{
+            anonymous_auth_state == 'AUTH_CONFIG_EXISTS'
+            or (anonymous_auth_state in ['ANONYMOUS_ENABLED', 'DEFAULT_ENABLED']
+                and (anonymous_auth_decision | default('')) == 'yes')
+          }}
+
+    - name: Existing --authentication-config detected
+      ansible.builtin.debug:
+        msg: >-
+          Existing --authentication-config detected.
+          Updating authentication configuration file and flag path.
+      when: anonymous_auth_state == 'AUTH_CONFIG_EXISTS'
+
+    - name: Deploy Authentication Configuration File (1.2.1)
+      ansible.builtin.copy:
+        src: authentication-configuration.yml
+        dest: "{{ cis_config_dir }}/authentication-configuration.yml"
+        owner: root
+        group: root
+        mode: '0644'
+      when: anonymous_auth_apply | bool
+
+    - name: Remove --anonymous-auth from API Server manifest
+      ansible.builtin.lineinfile:
+        path: "{{ apiserver_manifest }}"
+        regexp: '^[ \t]*-[ \t]*--anonymous-auth(?:[ \t]*=.*|[ \t]+.*)?$'
+        state: absent
+      when:
+        - anonymous_auth_apply | bool
+        - anonymous_auth_present | bool
+
+    - name: Add or update --authentication-config flag (1.2.1)
+      ansible.builtin.lineinfile:
+        path: "{{ apiserver_manifest }}"
+        regexp: '^[ \t]*-[ \t]*--authentication-config(?:[ \t]*=.*|[ \t]+.*)?$'
+        line: "    - --authentication-config={{ cis_config_dir }}/authentication-configuration.yml"
+        state: present
+        insertafter: '^[ \t]*-[ \t]+--advertise-address=.*$'
+      when: anonymous_auth_apply | bool
+
+    - name: 🟢 Task 1.2.1 completed status
+      ansible.builtin.debug:
+        msg: >-
+          ✅ CIS 1.2.1 completed on {{ inventory_hostname }}.
+          Authentication configuration file deployed and
+          --authentication-config path configured.
+          --anonymous-auth has been removed where applicable.
+      when: anonymous_auth_apply | bool
+
+  rescue:
+    - name: 🔴 Task 1.2.1 Status FAIL
+      ansible.builtin.debug:
+        msg: >-
+          🛑 FAIL: CIS 1.2.1 failed on {{ inventory_hostname }}:
+          {{ ansible_failed_result.msg | default('unknown error') }}
+
+    - name: Stop execution after CIS 1.2.1 failure
+      ansible.builtin.fail:
+        msg: "CIS 1.2.1 remediation failed."
 
 # 1.2.2 Ensure that the --token-auth-file parameter is not set
 

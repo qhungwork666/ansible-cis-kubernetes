@@ -25,10 +25,26 @@
 
 - name: 1.4.2 Ensure that the --bind-address argument is set to 127.0.0.1
   block:
-    - name: Ensure that the --bind-address (1.4.2)
+    # - name: Ensure that the --bind-address (1.4.2)
+    #   ansible.builtin.lineinfile:
+    #     path: "{{ scheduler_manifest }}"
+    #     regexp: '^\s*-\s+--bind-address=.*$'
+    #     line: "    - --bind-address=127.0.0.1"
+    #     state: present
+    #     insertafter: '^\s+- kube-scheduler$'
+    #   when: scheduler_manifest is defined
+
+    - name: Remove non-compliant --bind-address lines (plain or quoted) (1.4.2)
       ansible.builtin.lineinfile:
         path: "{{ scheduler_manifest }}"
-        regexp: '^\s*-\s+--bind-address=.*$'
+        regexp: '^\s*-\s+[''"]?--bind-address=(?!127\.0\.0\.1[''"]?\s*$).*$'
+        state: absent
+      when: scheduler_manifest is defined
+
+    - name: Ensure that the --bind-address is 127.0.0.1 (1.4.2)
+      ansible.builtin.lineinfile:
+        path: "{{ scheduler_manifest }}"
+        regexp: '^\s*-\s+[''"]?--bind-address=127\.0\.0\.1[''"]?\s*$'
         line: "    - --bind-address=127.0.0.1"
         state: present
         insertafter: '^\s+- kube-scheduler$'
@@ -48,13 +64,16 @@
           httpGet:
             host: 127.0.0.1
       when: slurped_manifest.content is defined
-    
+
     - name: Compute the updated container object (Inline Logic)
       ansible.builtin.set_fact:
         updated_container: >
           {{ original_container | combine({
              'livenessProbe': original_container.livenessProbe | combine({
                 'httpGet': original_container.livenessProbe.httpGet | combine(new_httpget_config.httpGet, recursive=True)
+             }, recursive=True),
+             'readinessProbe': original_container.readinessProbe | combine({
+                'httpGet': original_container.readinessProbe.httpGet | combine(new_httpget_config.httpGet, recursive=True)
              }, recursive=True),
              'startupProbe': original_container.startupProbe | combine({
                 'httpGet': original_container.startupProbe.httpGet | combine(new_httpget_config.httpGet, recursive=True)
