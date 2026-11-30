@@ -15,7 +15,7 @@ This playbook specifically targets and addresses the following critical sections
 | **CIS Section**                | **Compliance Status** |
 | ------------------------------ | --------------------- |
 | 1. Control Plane Components    | 60/60 rules           |
-| 2. ETCD                        | 8/8 rules             |
+| 2. ETCD                        | 7/7 rules             |
 | 3. Control Plane Configuration | 5/5 rules             |
 | 4. Worker Node                 | 26/26 rules           |
 
