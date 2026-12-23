@@ -5,4 +5,5 @@ anonymous:
   conditions:
   - path: /livez
   - path: /readyz
-  - path: /healthz(
+  - path: /healthz
+  - path: /api/v1/namespaces/kube-public/configmaps/cluster-info
